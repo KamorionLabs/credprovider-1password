@@ -1,0 +1,6 @@
+credprovider-1password
+Copyright 2026 Kamorion
+
+internal/mtls and internal/credbundle are copied from
+github.com/agent-substrate-plugins/credprovider-gcp-secret-manager,
+Copyright 2026 The Agent Substrate Authors, licensed under the Apache License 2.0.

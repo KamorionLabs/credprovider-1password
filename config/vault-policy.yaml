@@ -1,0 +1,13 @@
+# atespace -> 1Password vault IDs. Default deny: an atespace not listed
+# resolves nothing. Vault IDs only (op vault list), never names. Example:
+#   policies:
+#   - atespace: team-a
+#     allowedVaults: [xxxxxxxxxxxxxxxxxxxxxxxxxx]
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: op-credential-provider-vault-policy
+  namespace: ate-system
+data:
+  vault-policy.yaml: |
+    policies: []
