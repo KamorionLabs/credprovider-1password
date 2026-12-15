@@ -96,6 +96,9 @@ func (s *Server) value(ctx context.Context, ref SecretRef) ([]byte, bool, error)
 		defer cancel()
 		v, err := s.resolver.Resolve(rctx, key)
 		if err != nil {
+			// The SDK's message names references, never values. It stays in
+			// this log; the gateway gets only the code.
+			slog.WarnContext(ctx, "1Password read failed", slog.String("reference", key), slog.String("err", err.Error()))
 			return nil, resolveError(rctx, err)
 		}
 		if v == "" {

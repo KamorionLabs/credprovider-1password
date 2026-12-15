@@ -36,6 +36,8 @@ var (
 	drainGrace       = flag.Duration("drain-grace", 5*time.Second, "how long to wait for in-flight RPCs on shutdown")
 	fetchTimeout     = flag.Duration("fetch-timeout", 3*time.Second, "how long one 1Password read may take; keep it under the egress gateway's ext_proc message timeout")
 	secretCacheTTL   = flag.Duration("secret-cache-ttl", 5*time.Minute, "how long a resolved secret is reused; bounds how long a rotated secret keeps its old value, and the 1Password request rate; 0 disables the cache")
+	sessionMaxAge    = flag.Duration("session-max-age", 30*time.Minute, "age at which the 1Password session is replaced, in the background; the SDK does not renew an expired service account session itself; 0 renews only on expiry")
+	connectTimeout   = flag.Duration("connect-timeout", 30*time.Second, "how long opening a 1Password session may take")
 )
 
 // tokenEnv holds the 1Password service account token.
@@ -70,13 +72,17 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("--fetch-timeout must be positive, got %v", *fetchTimeout)
 	case *secretCacheTTL < 0:
 		return fmt.Errorf("--secret-cache-ttl must not be negative, got %v", *secretCacheTTL)
+	case *sessionMaxAge < 0:
+		return fmt.Errorf("--session-max-age must not be negative, got %v", *sessionMaxAge)
+	case *connectTimeout <= 0:
+		return fmt.Errorf("--connect-timeout must be positive, got %v", *connectTimeout)
 	}
 	token := os.Getenv(tokenEnv)
 	if token == "" {
 		return fmt.Errorf("%s is required", tokenEnv)
 	}
-	// The token is not needed past client creation; keep it out of the
-	// environment of anything this process might start.
+	// Kept in memory to open new sessions (the SDK keeps it too), but out of
+	// the environment of anything this process might start.
 	_ = os.Unsetenv(tokenEnv)
 
 	authz, err := provider.LoadVaultAuthorizer(*vaultPolicyFile)
@@ -93,20 +99,28 @@ func run(ctx context.Context) error {
 	}
 	slog.Info("admitting callers", slog.String("required_san", *injectorIdentity))
 
-	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	client, err := onepassword.NewClient(initCtx,
-		onepassword.WithServiceAccountToken(token),
-		onepassword.WithIntegrationInfo("credprovider-1password", buildVersion()),
-	)
-	cancel()
-	token = ""
+	connect := func(ctx context.Context) (provider.Resolver, error) {
+		client, err := onepassword.NewClient(ctx,
+			onepassword.WithServiceAccountToken(token),
+			onepassword.WithIntegrationInfo("credprovider-1password", buildVersion()),
+		)
+		if err != nil {
+			return nil, err
+		}
+		return client.Secrets(), nil
+	}
+	sessionExpired := func(err error) bool {
+		var e *onepassword.AuthExpiredError
+		return errors.As(err, &e)
+	}
+	resolver, err := provider.NewRenewingResolver(ctx, connect, sessionExpired, *sessionMaxAge, *connectTimeout)
 	if err != nil {
 		return fmt.Errorf("1Password client: %w", err)
 	}
 
 	srv := grpc.NewServer(grpc.Creds(creds))
 	credprovider.RegisterCredentialProviderServer(srv,
-		provider.NewServer(client.Secrets(), authz, *fetchTimeout, *secretCacheTTL))
+		provider.NewServer(resolver, authz, *fetchTimeout, *secretCacheTTL))
 
 	grpcLis, err := (&net.ListenConfig{}).Listen(ctx, "tcp", *listenAddr)
 	if err != nil {

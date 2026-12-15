@@ -94,11 +94,21 @@ rate-limits service accounts, by the hour and by the day depending on the
 plan: the cache keeps an agent calling an API in a loop from spending that
 budget. A rotated secret takes up to the TTL to show.
 
+## Session renewal
+
+The 1Password Go SDK (v0.5.0) does not renew an expired service account
+session: past about an hour, every read of a long-lived client fails. The
+provider therefore replaces its session in the background when it reaches
+`--session-max-age` (default 30 min), and at once when a read reports an
+expired session, retrying that read once. The token stays in process memory
+for this, as it does in the SDK; it is removed from the environment.
+
 ## Logs
 
 One JSON line per request: actor, vault, item, field, outcome, and whether it
-came from the cache. Never the value. The 1Password SDK's error messages are
-logged by code only, and not returned to the gateway.
+came from the cache. Never the value. A failed 1Password read is logged with
+the SDK's message, which names the reference but never a value; the gateway
+gets only the gRPC code.
 
 ## Install
 
